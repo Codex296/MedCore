@@ -12,7 +12,7 @@ function hashString(str: string, seed = 0): number {
 /**
  * Deterministic 384-dimensional hybrid embedding using word unigrams,
  * medical bigrams, and character 4-grams. Works offline and matches
- * the pgvector VECTOR(384) column in Supabase.
+ * the portable 384-dim vector storage in SQLite/Turso.
  */
 export function computeLocalEmbedding(text: string): number[] {
   const vec = new Float32Array(DIM);

@@ -1,0 +1,610 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// AUTHENTICATION & PROFILES
+// ==========================================
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  accounts           Account[]
+  sessions           Session[]
+  doctorProfile      DoctorProfile?
+  userSettings       UserSettings?
+  textbooks          Textbook[]
+  simulationSessions SimulationSession[]
+  mcqAttempts        MCQAttempt[]
+  flashcardReviews   FlashcardReview[]
+  studySessions      StudySession[]
+  topicMasteries     TopicMastery[]
+  weakTopics         WeakTopic[]
+  studyPlans         StudyPlan[]
+  xpTransactions     XPTransaction[]
+  userAchievements   UserAchievement[]
+  levelProgress      LevelProgress?
+  dailyStreak        DailyStreak?
+  voicePreference    VoicePreference?
+  audioPreference    AudioPreference?
+}
+
+model Account {
+  id                String   @id @default(cuid())
+  userId            String
+  provider          String
+  providerAccountId String
+  type              String   @default("credentials")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model DoctorProfile {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  displayName  String   @default("Dr. Student")
+  mbbsYear     String   @default("2nd Year MBBS")
+  gender       String   @default("female")
+  skinTone     String   @default("#e0ac69")
+  hairStyle    String   @default("neat")
+  facePreset   String   @default("standard")
+  clothing     String   @default("scrubs_teal")
+  labCoat      Boolean  @default(true)
+  accessory    String   @default("stethoscope")
+  customGlbUrl String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model UserSettings {
+  id                      String   @id @default(cuid())
+  userId                  String   @unique
+  preferredTextbookId     String?
+  allowGeneralFallback    Boolean  @default(false)
+  cameraSensitivity       Float    @default(1.0)
+  graphicsQuality         String   @default("high")
+  subtitlesEnabled        Boolean  @default(true)
+  patienceTimerSeconds    Int      @default(15)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// TEXTBOOKS & RAG KNOWLEDGE BASE
+// ==========================================
+
+model Textbook {
+  id               String   @id @default(cuid())
+  userId           String
+  title            String
+  author           String?
+  edition          String?
+  subject          String   @default("Pharmacology")
+  processingStatus String   @default("pending") // pending, uploading, processing, indexed, failed
+  indexingStatus   String   @default("unindexed")
+  pageCount        Int      @default(0)
+  chapterCount     Int      @default(0)
+  chunkCount       Int      @default(0)
+  ocrPagesCount    Int      @default(0)
+  errorMessage     String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user       User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  files      TextbookFile[]
+  chapters   TextbookChapter[]
+  chunks     TextbookChunk[]
+  jobs       TextbookProcessingJob[]
+  mcqs       MCQ[]
+  flashcards Flashcard[]
+
+  @@index([userId])
+}
+
+model TextbookFile {
+  id            String   @id @default(cuid())
+  textbookId    String
+  fileName      String
+  fileType      String   // pdf, docx, txt
+  fileSizeBytes Int
+  storageKey    String   @unique
+  storageType   String   @default("local") // local | s3
+  uploadStatus  String   @default("pending") // pending, completed, failed
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  textbook Textbook @relation(fields: [textbookId], references: [id], onDelete: Cascade)
+
+  @@index([textbookId])
+}
+
+model TextbookChapter {
+  id            String   @id @default(cuid())
+  textbookId    String
+  chapterNumber Int
+  title         String
+  pageStart     Int      @default(1)
+  pageEnd       Int      @default(1)
+  summary       String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  textbook Textbook          @relation(fields: [textbookId], references: [id], onDelete: Cascade)
+  sections TextbookSection[]
+  chunks   TextbookChunk[]
+
+  @@index([textbookId])
+}
+
+model TextbookSection {
+  id        String   @id @default(cuid())
+  chapterId String
+  title     String
+  pageStart Int      @default(1)
+  pageEnd   Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  chapter TextbookChapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  chunks  TextbookChunk[]
+
+  @@index([chapterId])
+}
+
+model TextbookChunk {
+  id         String   @id @default(cuid())
+  textbookId String
+  chapterId  String?
+  sectionId  String?
+  bookTitle  String
+  chapter    String
+  section    String
+  pageNumber Int      @default(1)
+  content    String
+  entities   String   @default("{}") // JSON string of extracted pharmacology entities
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  textbook  Textbook           @relation(fields: [textbookId], references: [id], onDelete: Cascade)
+  chapterOp TextbookChapter?   @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  sectionOp TextbookSection?   @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  embedding TextbookEmbedding?
+
+  @@index([textbookId])
+  @@index([chapterId])
+}
+
+model TextbookEmbedding {
+  id         String   @id @default(cuid())
+  chunkId    String   @unique
+  vectorJson String   // JSON array of 384 floats for portable SQLite/Turso cosine similarity
+  model      String   @default("medcore-hybrid-384")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  chunk TextbookChunk @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+}
+
+model TextbookProcessingJob {
+  id           String   @id @default(cuid())
+  textbookId   String
+  status       String   @default("queued") // queued, running, completed, failed
+  progressPct  Int      @default(0)
+  currentStage String   @default("Queued")
+  warningsJson String   @default("[]")
+  errorMessage String?
+  attempts     Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  textbook Textbook @relation(fields: [textbookId], references: [id], onDelete: Cascade)
+
+  @@index([textbookId, status])
+}
+
+// ==========================================
+// SIMULATION & CLINICAL CASES
+// ==========================================
+
+model PatientVoiceProfile {
+  id                String   @id @default(cuid())
+  demographicKey    String   @unique // young_male, young_female, middle_aged, elderly, child
+  label             String
+  elevenLabsVoiceId String
+  stability         Float    @default(0.55)
+  similarityBoost   Float    @default(0.75)
+  speakingRate      Float    @default(1.0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  patients Patient[]
+}
+
+model Patient {
+  id             String   @id @default(cuid())
+  name           String
+  age            Int
+  gender         String
+  bodyType       String   @default("average")
+  appearanceSeed String   @default("default")
+  glbModelUrl    String?
+  voiceProfileId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  voiceProfile PatientVoiceProfile? @relation(fields: [voiceProfileId], references: [id], onDelete: SetNull)
+  cases        PatientCase[]
+}
+
+model PatientCase {
+  id                 String   @id @default(cuid())
+  patientId          String
+  caseCode           String   @unique
+  topic              String
+  difficulty         String   @default("medium")
+  chiefComplaint     String
+  historySummary     String
+  examFindings       String
+  vitalsJson         String   // JSON { bp, hr, rr, temp, spo2 }
+  differentialsJson  String   // JSON string[]
+  investigationsJson String   // JSON string[]
+  answerKeyJson      String   // Server-side verified answer key (NEVER sent before evaluation)
+  citationsJson      String   // JSON SourceCitation[]
+  verificationStatus String   @default("approved") // pending_review, approved, rejected
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  patient  Patient             @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  symptoms PatientSymptom[]
+  sessions SimulationSession[]
+
+  @@index([topic])
+}
+
+model PatientSymptom {
+  id        String   @id @default(cuid())
+  caseId    String
+  symptom   String
+  revealed  Boolean  @default(false) // Hidden until student asks or examines
+  trigger   String   // history | exam | vitals
+  createdAt DateTime @default(now())
+
+  patientCase PatientCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId])
+}
+
+model SimulationSession {
+  id                String    @id @default(cuid())
+  userId            String
+  caseId            String
+  status            String    @default("active") // active, completed, timed_out
+  patienceRemaining Int       @default(15)
+  startedAt         DateTime  @default(now())
+  completedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  patientCase   PatientCase       @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  dialogues     PatientDialogue[]
+  prescriptions Prescription[]
+  evaluation    CaseEvaluation?
+
+  @@index([userId])
+  @@index([caseId])
+}
+
+model PatientDialogue {
+  id        String   @id @default(cuid())
+  sessionId String
+  speaker   String   // student | patient | system
+  message   String
+  audioUrl  String?
+  createdAt DateTime @default(now())
+
+  session SimulationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+}
+
+model Prescription {
+  id        String   @id @default(cuid())
+  sessionId String
+  diagnosis String
+  notes     String?
+  createdAt DateTime @default(now())
+
+  session SimulationSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  items   PrescriptionItem[]
+
+  @@index([sessionId])
+}
+
+model PrescriptionItem {
+  id             String   @id @default(cuid())
+  prescriptionId String
+  drugName       String
+  drugClass      String?
+  dosage         String?
+  route          String?
+  mechanism      String?
+  createdAt      DateTime @default(now())
+
+  prescription Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+
+  @@index([prescriptionId])
+}
+
+model CaseEvaluation {
+  id            String   @id @default(cuid())
+  sessionId     String   @unique
+  score         Int
+  passed        Boolean
+  feedbackJson  String   // JSON breakdown of reasoning, diagnosis, drug, dosage, contraindications
+  xpAwarded     Int      @default(0)
+  citationsJson String
+  createdAt     DateTime @default(now())
+
+  session SimulationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// LEARNING & SPACED REPETITION
+// ==========================================
+
+model MCQ {
+  id            String   @id @default(cuid())
+  textbookId    String?
+  topic         String
+  chapter       String?
+  questionType  String   @default("single_best")
+  difficulty    String   @default("medium")
+  question      String
+  explanation   String
+  citationsJson String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  textbook Textbook?    @relation(fields: [textbookId], references: [id], onDelete: SetNull)
+  options  MCQOption[]
+  attempts MCQAttempt[]
+
+  @@index([topic])
+}
+
+model MCQOption {
+  id        String  @id @default(cuid())
+  mcqId     String
+  label     String  // A, B, C, D
+  text      String
+  isCorrect Boolean @default(false)
+
+  mcq MCQ @relation(fields: [mcqId], references: [id], onDelete: Cascade)
+
+  @@index([mcqId])
+}
+
+model MCQAttempt {
+  id             String   @id @default(cuid())
+  userId         String
+  mcqId          String
+  selectedOption String
+  isCorrect      Boolean
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mcq  MCQ  @relation(fields: [mcqId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Flashcard {
+  id            String   @id @default(cuid())
+  textbookId    String?
+  topic         String
+  front         String
+  back          String
+  difficulty    String   @default("medium")
+  citationsJson String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  textbook Textbook?         @relation(fields: [textbookId], references: [id], onDelete: SetNull)
+  reviews  FlashcardReview[]
+
+  @@index([topic])
+}
+
+model FlashcardReview {
+  id           String   @id @default(cuid())
+  userId       String
+  flashcardId  String
+  easeFactor   Float    @default(2.5)
+  intervalDays Int      @default(1)
+  repetitions  Int      @default(0)
+  quality      Int
+  nextReviewAt DateTime @default(now())
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  flashcard Flashcard @relation(fields: [flashcardId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, flashcardId])
+}
+
+model StudySession {
+  id              String   @id @default(cuid())
+  userId          String
+  mode            String
+  topic           String
+  durationSeconds Int      @default(0)
+  score           Float?
+  createdAt       DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model TopicMastery {
+  id        String   @id @default(cuid())
+  userId    String
+  topic     String
+  attempts  Int      @default(0)
+  correct   Int      @default(0)
+  accuracy  Float    @default(0)
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, topic])
+}
+
+model WeakTopic {
+  id            String   @id @default(cuid())
+  userId        String
+  topic         String
+  missedConcept String
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model StudyPlan {
+  id           String    @id @default(cuid())
+  userId       String    @unique
+  mbbsYear     String    @default("2nd Year MBBS")
+  examDate     DateTime?
+  dailyMinutes Int       @default(50)
+  itemsJson    String    @default("[]")
+  updatedAt    DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// GAMIFICATION & AUDIO
+// ==========================================
+
+model XPTransaction {
+  id        String   @id @default(cuid())
+  userId    String
+  amount    Int
+  reason    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Achievement {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  title       String
+  description String
+  xpReward    Int      @default(50)
+  createdAt   DateTime @default(now())
+
+  users UserAchievement[]
+}
+
+model UserAchievement {
+  id            String   @id @default(cuid())
+  userId        String
+  achievementId String
+  unlockedAt    DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+}
+
+model LevelProgress {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  level     Int      @default(1)
+  totalXp   Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model DailyStreak {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  streakDays   Int      @default(1)
+  lastActiveAt DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VoicePreference {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  sttProvider     String   @default("browser_fallback") // wispr_flow | browser_fallback
+  ttsProvider     String   @default("elevenlabs")
+  selectedVoiceId String?
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AudioPreference {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  masterVol   Float    @default(0.85)
+  voiceVol    Float    @default(1.0)
+  ambientVol  Float    @default(0.35)
+  muted       Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model CachedAudioMetadata {
+  id        String   @id @default(cuid())
+  textHash  String   @unique
+  voiceId   String
+  mimeType  String   @default("audio/mpeg")
+  sizeBytes Int
+  createdAt DateTime @default(now())
+}
